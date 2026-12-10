@@ -1,0 +1,11 @@
+name: Feature Request
+description: Suggest an enhancement for WIM, regf, or USB image generation
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Proposed improvement
+    validations:
+      required: true
