@@ -9,7 +9,9 @@ Provides a clean, Windows-10-style tabbed dialog UI (``ttk``) for:
 
 from __future__ import annotations
 
+import math
 import os
+import shutil
 import sys
 import traceback
 
@@ -63,8 +65,13 @@ def launch_gui() -> None:
     ttk.Label(wim_top, text="WIM file:").pack(side="left", padx=(0, 6))
     ttk.Entry(wim_top, textvariable=wim_var).pack(side="left", fill="x", expand=True, padx=(0, 6))
 
-    wim_out = tk.Text(tab_wim, height=9, wrap="word", state="disabled", font=("Consolas", 9))
-    wim_out.pack(fill="x", pady=(0, 8))
+    wim_out_frame = ttk.Frame(tab_wim)
+    wim_out_frame.pack(fill="x", pady=(0, 8))
+    wim_out = tk.Text(wim_out_frame, height=9, wrap="word", state="disabled", font=("Consolas", 9))
+    wim_vsb = ttk.Scrollbar(wim_out_frame, orient="vertical", command=wim_out.yview)
+    wim_out.configure(yscrollcommand=wim_vsb.set)
+    wim_out.pack(side="left", fill="both", expand=True)
+    wim_vsb.pack(side="right", fill="y")
 
     split_box = ttk.LabelFrame(tab_wim, text="Split into FAT32-safe .swm volumes", padding=10)
     split_box.pack(fill="x", pady=(0, 8))
@@ -77,7 +84,7 @@ def launch_gui() -> None:
     ttk.Button(
         split_box,
         text="Browse...",
-        command=lambda: out_dir_var.set(filedialog.askdirectory(title="Select .swm output folder") or out_dir_var.get()),
+        command=lambda: out_dir_var.set(filedialog.askdirectory(parent=root, title="Select .swm output folder") or out_dir_var.get()),
     ).grid(row=0, column=2, sticky="w")
     ttk.Label(split_box, text="File stem:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=3)
     ttk.Entry(split_box, textvariable=stem_var).grid(row=1, column=1, sticky="ew", padx=(0, 6))
@@ -92,7 +99,9 @@ def launch_gui() -> None:
         wim_out.configure(state="disabled")
 
     def _show_wim(path: str | None = None) -> None:
-        target = (path or wim_var.get()).strip()
+        if path == "":
+            return
+        target = (wim_var.get() if path is None else path).strip()
         if not target:
             return
         wim_var.set(target)
@@ -112,16 +121,19 @@ def launch_gui() -> None:
                 _log_wim(f"  [{idx}] {name}")
             status_var.set(f"Inspected {os.path.basename(target)}")
         except Exception as exc:
-            messagebox.showerror("WIM Error", str(exc))
+            messagebox.showerror("WIM Error", str(exc), parent=root)
             status_var.set("WIM inspection failed")
 
     def _split() -> None:
         target = wim_var.get().strip()
         if not target:
-            messagebox.showwarning("Missing File", "Select an install.wim first.")
+            messagebox.showwarning("Missing File", "Select an install.wim first.", parent=root)
             return
         try:
-            max_bytes = int(float(max_mib_var.get()) * 1024 * 1024)
+            max_mib = float(max_mib_var.get())
+            if not math.isfinite(max_mib) or max_mib <= 0:
+                raise ValueError("Max MiB per part must be a positive finite number")
+            max_bytes = int(max_mib * 1024 * 1024)
             with open(target, "rb") as fh:
                 parts = split_wim(fh.read(), max_bytes, out_dir_var.get().strip() or "swm_out",
                                   stem=stem_var.get().strip() or "install")
@@ -130,7 +142,8 @@ def launch_gui() -> None:
             status_var.set(f"Split into {len(parts)} part(s)")
         except Exception as exc:
             _log_wim(f"[ERROR] {exc}\n{traceback.format_exc(limit=2)}")
-            messagebox.showerror("Split Failed", str(exc))
+            status_var.set("Split failed")
+            messagebox.showerror("Split Failed", str(exc), parent=root)
 
     btn_row = ttk.Frame(tab_wim)
     btn_row.pack(fill="x")
@@ -139,6 +152,7 @@ def launch_gui() -> None:
         text="Open WIM...",
         command=lambda: _show_wim(
             filedialog.askopenfilename(
+                parent=root,
                 title="Select .wim or .swm",
                 filetypes=[("WIM archives", "*.wim *.swm"), ("All files", "*.*")],
             )
@@ -159,8 +173,13 @@ def launch_gui() -> None:
     ttk.Label(hive_top, text="Hive:").pack(side="left", padx=(0, 6))
     ttk.Entry(hive_top, textvariable=hive_var).pack(side="left", fill="x", expand=True, padx=(0, 6))
 
-    hive_summary = tk.Text(tab_reg, height=4, wrap="word", state="disabled", font=("Consolas", 9))
-    hive_summary.pack(fill="x", pady=(0, 8))
+    hsum_frame = ttk.Frame(tab_reg)
+    hsum_frame.pack(fill="x", pady=(0, 8))
+    hive_summary = tk.Text(hsum_frame, height=4, wrap="word", state="disabled", font=("Consolas", 9))
+    hsum_vsb = ttk.Scrollbar(hsum_frame, orient="vertical", command=hive_summary.yview)
+    hive_summary.configure(yscrollcommand=hsum_vsb.set)
+    hive_summary.pack(side="left", fill="both", expand=True)
+    hsum_vsb.pack(side="right", fill="y")
 
     tree_frame = ttk.Frame(tab_reg)
     tree_frame.pack(fill="both", expand=True, pady=(0, 8))
@@ -180,7 +199,9 @@ def launch_gui() -> None:
     hive_cache: dict = {"raw": b"", "keys": {}}
 
     def _show_hive(path: str | None = None) -> None:
-        target = (path or hive_var.get()).strip()
+        if path == "":
+            return
+        target = (hive_var.get() if path is None else path).strip()
         if not target:
             return
         hive_var.set(target)
@@ -188,7 +209,8 @@ def launch_gui() -> None:
             tree.delete(item)
         try:
             info = inspect_target(target)
-            hive_cache["raw"] = open(target, "rb").read()
+            with open(target, "rb") as fh:
+                hive_cache["raw"] = fh.read()
             hive_cache["keys"] = info.get("keys", {})
             hive_summary.configure(state="normal")
             hive_summary.delete("1.0", "end")
@@ -210,7 +232,7 @@ def launch_gui() -> None:
                     tree.insert(parent, "end", text=vname, values=(type_names.get(vtype, str(vtype)), shown))
             status_var.set(f"Inspected {os.path.basename(target)}")
         except Exception as exc:
-            messagebox.showerror("Hive Error", str(exc))
+            messagebox.showerror("Hive Error", str(exc), parent=root)
             status_var.set("Hive inspection failed")
 
     patch_box = ttk.LabelFrame(tab_reg, text="Patch one value (writes a new hive)", padding=10)
@@ -234,25 +256,31 @@ def launch_gui() -> None:
 
     def _patch() -> None:
         if not hive_cache["raw"]:
-            messagebox.showwarning("No Hive", "Inspect a regf hive first.")
+            messagebox.showwarning("No Hive", "Inspect a regf hive first.", parent=root)
             return
         try:
             from .__main__ import _parse_value
 
             value = _parse_value(value_var.get(), vtype_var.get())
             patched = patch_bcd_value(hive_cache["raw"], subkey_var.get().strip(), name_var.get().strip(), value)
+            src_hive = hive_var.get().strip()
             out = filedialog.asksaveasfilename(
+                parent=root,
                 title="Save patched hive",
-                initialfile=os.path.basename(hive_var.get()) + ".patched",
+                initialfile=os.path.basename(src_hive) + ".patched",
             )
             if not out:
                 return
+            in_place = bool(src_hive) and os.path.abspath(out) == os.path.abspath(src_hive)
+            if in_place:
+                shutil.copy2(src_hive, src_hive + ".bak")
             with open(out, "wb") as fh:
                 fh.write(patched)
-            messagebox.showinfo("Patched", f"Saved patched hive to:\n{out}")
+            extra = f"\nBackup saved to:\n{src_hive}.bak" if in_place else ""
+            messagebox.showinfo("Patched", f"Saved patched hive to:\n{out}{extra}", parent=root)
             _show_hive(out)
         except Exception as exc:
-            messagebox.showerror("Patch Failed", str(exc))
+            messagebox.showerror("Patch Failed", str(exc), parent=root)
 
     ttk.Button(patch_box, text="Patch & Save As...", command=_patch).grid(row=2, column=3, sticky="e", pady=3)
 
@@ -263,6 +291,7 @@ def launch_gui() -> None:
         text="Open Hive...",
         command=lambda: _show_hive(
             filedialog.askopenfilename(
+                parent=root,
                 title="Select a regf hive",
                 filetypes=[("Registry hive", "BCD SYSTEM SOFTWARE *"), ("All files", "*.*")],
             )
@@ -291,7 +320,7 @@ def launch_gui() -> None:
     ttk.Button(
         src_row,
         text="Browse...",
-        command=lambda: src_var.set(filedialog.askdirectory(title="Select staging folder") or src_var.get()),
+        command=lambda: src_var.set(filedialog.askdirectory(parent=root, title="Select staging folder") or src_var.get()),
     ).pack(side="left")
 
     ttk.Label(img_form, text="Output .img:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=3)
@@ -299,8 +328,13 @@ def launch_gui() -> None:
     ttk.Label(img_form, text="Label:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=3)
     ttk.Entry(img_form, textvariable=label_var, width=14).grid(row=1, column=3, sticky="w", pady=3)
 
-    img_summary = tk.Text(tab_img, height=6, wrap="word", state="disabled", font=("Consolas", 9))
-    img_summary.pack(fill="x", pady=(0, 8))
+    isum_frame = ttk.Frame(tab_img)
+    isum_frame.pack(fill="x", pady=(0, 8))
+    img_summary = tk.Text(isum_frame, height=6, wrap="word", state="disabled", font=("Consolas", 9))
+    isum_vsb = ttk.Scrollbar(isum_frame, orient="vertical", command=img_summary.yview)
+    img_summary.configure(yscrollcommand=isum_vsb.set)
+    img_summary.pack(side="left", fill="both", expand=True)
+    isum_vsb.pack(side="right", fill="y")
 
     img_tree_frame = ttk.Frame(tab_img)
     img_tree_frame.pack(fill="both", expand=True)
@@ -333,7 +367,7 @@ def launch_gui() -> None:
     def _build() -> None:
         src = src_var.get().strip()
         if not src:
-            messagebox.showwarning("Missing Source", "Select a staging folder first.")
+            messagebox.showwarning("Missing Source", "Select a staging folder first.", parent=root)
             return
         try:
             files = _collect_dir(src)
@@ -347,16 +381,19 @@ def launch_gui() -> None:
                 messagebox.showwarning(
                     "No boot application",
                     "No EFI/BOOT/BOOT*.EFI found. The image will not boot on UEFI firmware.",
+                    parent=root,
                 )
             status_var.set(f"Built {out}")
         except Exception as exc:
-            messagebox.showerror("Build Failed", str(exc))
+            messagebox.showerror("Build Failed", str(exc), parent=root)
             status_var.set("Image build failed")
 
     def _verify_img(path: str | None = None) -> None:
-        target = (path or img_out_var.get()).strip()
+        if path == "":
+            return
+        target = (img_out_var.get() if path is None else path).strip()
         if not target or not os.path.isfile(target):
-            messagebox.showwarning("Missing Image", "Choose an existing .img file.")
+            messagebox.showwarning("Missing Image", "Choose an existing .img file.", parent=root)
             return
         try:
             with open(target, "rb") as fh:
@@ -365,7 +402,7 @@ def launch_gui() -> None:
             _show_fat(info, note=f"Verified {target}")
             status_var.set(f"Verified {os.path.basename(target)}")
         except Exception as exc:
-            messagebox.showerror("Verification Failed", str(exc))
+            messagebox.showerror("Verification Failed", str(exc), parent=root)
 
     img_btns = ttk.Frame(tab_img)
     img_btns.pack(fill="x", pady=(8, 0))
@@ -374,7 +411,7 @@ def launch_gui() -> None:
         img_btns,
         text="Verify .img...",
         command=lambda: _verify_img(
-            filedialog.askopenfilename(title="Select .img", filetypes=[("Disk images", "*.img *.raw"), ("All files", "*.*")])
+            filedialog.askopenfilename(parent=root, title="Select .img", filetypes=[("Disk images", "*.img *.raw"), ("All files", "*.*")])
         ),
     ).pack(side="left")
 
